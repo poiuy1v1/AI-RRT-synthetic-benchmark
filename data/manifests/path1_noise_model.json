@@ -1,0 +1,17 @@
+{
+  "model": "x = G(z) + epsilon",
+  "noise": {
+    "pxrd_peak_shift": 0.075,
+    "pxrd_intensity": 0.105,
+    "shg": 0.145,
+    "isotherm": 0.085,
+    "background_drift": 0.055,
+    "peak_drop_probability": 0.115
+  },
+  "difficulty": {
+    "topology_microshift_scale": 0.095,
+    "ambiguity_mix_probability": 0.18,
+    "noise_shift_multiplier": 1.9,
+    "overlap_shift_multiplier": 1.25
+  }
+}

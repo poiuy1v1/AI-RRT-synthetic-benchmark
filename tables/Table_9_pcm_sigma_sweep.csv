@@ -1,0 +1,13 @@
+model_name,modality_set,regime,sigma,n_rows,pcm_mean_mean,pcm_mean_std,pcm_std_mean,pcm_std_std
+v32_calibrated_ensemble,pxrd,standard_test,0.25,2,0.0627441,0.00868736,0.0451986,0.00613998
+v32_calibrated_ensemble,pxrd,standard_test,0.5,2,0.208166,0.0376141,0.154584,0.0234404
+v32_calibrated_ensemble,pxrd,standard_test,1.0,2,0.859194,0.204391,0.527787,0.136447
+v32_calibrated_ensemble,pxrd,standard_test,2.0,2,2.48971,0.595628,1.65248,0.416605
+v32_calibrated_ensemble,pxrd_shg,standard_test,0.25,2,0.0683089,0.0308339,0.0440395,0.0238466
+v32_calibrated_ensemble,pxrd_shg,standard_test,0.5,2,0.265582,0.0857371,0.176637,0.0480896
+v32_calibrated_ensemble,pxrd_shg,standard_test,1.0,2,0.884118,0.171648,0.529938,0.0574487
+v32_calibrated_ensemble,pxrd_shg,standard_test,2.0,2,2.68918,0.551058,1.33543,0.0360314
+v32_calibrated_ensemble,pxrd_shg_iso,standard_test,0.25,2,0.161779,0.0238956,0.116191,0.0459312
+v32_calibrated_ensemble,pxrd_shg_iso,standard_test,0.5,2,0.600282,0.0506164,0.372024,0.0578961
+v32_calibrated_ensemble,pxrd_shg_iso,standard_test,1.0,2,2.09023,0.303504,1.44411,0.49054
+v32_calibrated_ensemble,pxrd_shg_iso,standard_test,2.0,2,4.88163,0.922615,2.85166,1.39731

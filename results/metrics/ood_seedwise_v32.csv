@@ -1,0 +1,13 @@
+seed,model_name,modality_set,regime,ood_auc_vs_standard,standard_score_mean,shifted_score_mean,standard_score_std,shifted_score_std
+0,v32_calibrated_ensemble,pxrd,noise_shift,0.922055,0.752322,2.14983,0.47242,1.05576
+0,v32_calibrated_ensemble,pxrd,topology_overlap,0.653133,0.752322,0.994287,0.47242,0.563571
+0,v32_calibrated_ensemble,pxrd_shg,noise_shift,0.889975,0.801316,2.07126,0.509316,1.03913
+0,v32_calibrated_ensemble,pxrd_shg,topology_overlap,0.643108,0.801316,1.03048,0.509316,0.508985
+0,v32_calibrated_ensemble,pxrd_shg_iso,noise_shift,0.959148,0.86978,2.40748,0.449391,0.864203
+0,v32_calibrated_ensemble,pxrd_shg_iso,topology_overlap,0.727569,0.86978,1.278,0.449391,0.524348
+1,v32_calibrated_ensemble,pxrd,noise_shift,0.916541,0.897332,2.77125,0.583705,1.68182
+1,v32_calibrated_ensemble,pxrd,topology_overlap,0.598997,0.897332,1.10487,0.583705,0.609357
+1,v32_calibrated_ensemble,pxrd_shg,noise_shift,0.930075,0.844748,2.70746,0.493784,1.7083
+1,v32_calibrated_ensemble,pxrd_shg,topology_overlap,0.616291,0.844748,1.06773,0.493784,0.530876
+1,v32_calibrated_ensemble,pxrd_shg_iso,noise_shift,0.949624,1.00977,2.68716,0.474641,1.22924
+1,v32_calibrated_ensemble,pxrd_shg_iso,topology_overlap,0.658647,1.00977,1.26436,0.474641,0.507161

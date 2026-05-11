@@ -1,0 +1,6 @@
+difficulty_mechanism,v32_change,intended_effect
+moderate overlapping topology regimes,restored moderate topology signal after v31 was near random,accuracy above random without a trivial task
+missing weak peaks,kept weak-peak dropout with lower probability than v31,diagnostic cues may be absent
+peak drift and token noise,kept drift/noise but reduced extremes,proxy-token perturbations remain meaningful
+noisy SHG,probabilistic SHG activity remains imperfect,SHG helps topology but is not a deterministic label
+isotherm-continuous coupling,isotherm tokens emphasize pore/surface descriptors,full modality improves continuous latent inference

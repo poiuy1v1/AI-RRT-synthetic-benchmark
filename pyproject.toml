@@ -1,0 +1,8 @@
+[project]
+name = "airrt-minimal-results"
+version = "0.1.0"
+description = "Minimal reproducible AI-RRT synthetic benchmark package"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+package-dir = {"" = "src"}

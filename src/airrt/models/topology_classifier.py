@@ -1,0 +1,1 @@
+from .posterior_model import train_posterior_surrogate

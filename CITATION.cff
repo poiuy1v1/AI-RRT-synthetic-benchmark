@@ -1,0 +1,13 @@
+﻿cff-version: 1.2.0
+title: AI-RRT synthetic benchmark release
+message: Please cite this software and the associated manuscript.
+type: software
+version: 1.0.0-alpha
+date-released: 2026-05-10
+doi: TODO_ZENODO_DOI
+authors:
+  - family-names: TODO_FINAL_AUTHOR_LIST
+    given-names: TODO
+repository-code: TODO_GITHUB_URL
+abstract: Synthetic Path 1 benchmark release for AI-RRT, with reference latents known by construction and proxy-token stress-test boundaries.
+license: MIT

@@ -1,0 +1,4 @@
+model_name,modality_set,n_rows,topology_acc_mean,topology_acc_std,continuous_mae_scaled_mean,continuous_mae_scaled_std,coverage_90_mean,coverage_90_std,coverage_95_mean,coverage_95_std,mean_interval_width_90_mean,mean_interval_width_90_std,posterior_entropy_mean,posterior_entropy_std,ood_score_mean_mean,ood_score_mean_std
+nearest_centroid_baseline,pxrd_shg_iso,2,0.596491,0.0744323,0.806497,0.0184979,0.858187,0.0310135,0.928363,0.0186081,119.829,4.39135,1.29307,0.0181002,0.906254,0.0463848
+random_prior_baseline,pxrd_shg_iso,2,0.219298,0.0620269,0.833091,0.0320953,0.862573,0.0372161,0.923977,0.0248108,122.42,2.1172,1.37669,0.00269243,0.0,0.0
+v32_calibrated_ensemble,pxrd_shg_iso,2,0.552632,0.0620269,0.741283,0.0350852,0.830409,0.0248108,0.878655,0.0351486,55.9563,1.89521,1.25007,0.0276251,0.939775,0.0989884

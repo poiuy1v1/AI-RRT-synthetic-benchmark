@@ -1,0 +1,7 @@
+seed,model_name,modality_set,regime,n_cases,topology_acc,continuous_mae_scaled,coverage_90,coverage_95,mean_interval_width_90,coverage_90_error,coverage_95_error,posterior_entropy,pcm_sigma_1,ood_score_mean
+0,v32_calibrated_ensemble,pxrd,standard_test,57,0.491228,0.805141,0.839181,0.885965,111.038,0.0608187,0.0640351,1.19125,1.00372,0.752322
+0,v32_calibrated_ensemble,pxrd_shg,standard_test,57,0.526316,0.818088,0.815789,0.880117,106.915,0.0842105,0.069883,1.1976,1.00549,0.801316
+0,v32_calibrated_ensemble,pxrd_shg_iso,standard_test,57,0.508772,0.766092,0.812865,0.853801,57.2964,0.0871345,0.0961988,1.23053,1.87562,0.86978
+1,v32_calibrated_ensemble,pxrd,standard_test,57,0.596491,0.767332,0.853801,0.921053,96.9931,0.0461988,0.0289474,1.24545,0.714668,0.897332
+1,v32_calibrated_ensemble,pxrd_shg,standard_test,57,0.631579,0.766144,0.891813,0.932749,107.129,0.00818713,0.0172515,1.24538,0.762744,0.844748
+1,v32_calibrated_ensemble,pxrd_shg_iso,standard_test,57,0.596491,0.716474,0.847953,0.903509,54.6162,0.0520468,0.0464912,1.2696,2.30484,1.00977
