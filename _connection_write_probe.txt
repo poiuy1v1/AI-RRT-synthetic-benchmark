@@ -1,0 +1,1 @@
+This temporary probe verifies the connected GitHub app can write to the release branch. It will be removed before the pull request is opened.
