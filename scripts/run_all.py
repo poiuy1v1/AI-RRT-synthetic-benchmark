@@ -1,9 +1,11 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
+import os
 import random
 import shutil
 import struct
@@ -11,9 +13,12 @@ import time
 import zlib
 from pathlib import Path
 
+from calibration_aggregation import CONTINUOUS_TARGETS, NOMINAL_LEVELS, aggregate_target_coverage_by_seed
 
-ROOT = Path(__file__).resolve().parents[1]
-VERSION = "v32"
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("AIRRT_OUTPUT_ROOT", str(PACKAGE_ROOT / "outputs" / "full")))
+VERSION = "v1.0.2-alpha"
 
 TOPOLOGIES = ["fcu", "pcu", "dia", "sql"]
 TARGET_COLS = ["a", "b", "c", "pore_diameter", "surface_area", "defect_fraction"]
@@ -29,7 +34,7 @@ MODALITY_COLS = {
 REGIMES = ["standard_test", "noise_shift", "topology_overlap"]
 
 QUICK_CONFIG = {
-    "mode": "quick",
+    "mode": "smoke_test",
     "seeds": [0, 1],
     "n_samples": 260,
     "n_shift": 70,
@@ -65,7 +70,7 @@ QUICK_CONFIG = {
 
 FULL_CONFIG = {
     "mode": "full",
-    "seeds": [0, 1, 2, 3, 4],
+    "seeds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
     "n_samples": 460,
     "n_shift": 120,
     "test_fraction": 0.20,
@@ -109,16 +114,16 @@ def ensure_dirs() -> None:
         "results/metrics",
         "results/posterior_samples",
         "results/logs",
-        "figures",
+        "source_data",
+        "provenance",
+        "runtime_metadata",
         "tables",
-        "docs",
-        "manuscript",
     ]:
         (ROOT / rel).mkdir(parents=True, exist_ok=True)
 
 
 def cleanup_old_version_artifacts() -> None:
-    prefixes = ("v29", "v30", "v31")
+    prefixes: tuple[str, ...] = ()
     for path in ROOT.rglob("*"):
         if path.is_file() and any(prefix in path.name for prefix in prefixes):
             path.unlink()
@@ -160,8 +165,8 @@ def write_runtime_configs() -> None:
         lines.append("  sigma_grid: [" + ", ".join(str(s) for s in cfg["pcm"]["sigma_grid"]) + "]")
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    dump_config(ROOT / "configs/v32_quick.yaml", QUICK_CONFIG)
-    dump_config(ROOT / "configs/v32_full.yaml", FULL_CONFIG)
+    dump_config(ROOT / "configs/smoke_test.yaml", QUICK_CONFIG)
+    dump_config(ROOT / "configs/full.yaml", FULL_CONFIG)
 
 
 def clamp(value: float, low: float, high: float | None = None) -> float:
@@ -196,6 +201,25 @@ def quantile(values: list[float], q: float) -> float:
         return ordered[lo]
     frac = pos - lo
     return ordered[lo] * (1 - frac) + ordered[hi] * frac
+
+
+def empirical_higher_quantile(values: list[float], q: float) -> float:
+    """Deterministic higher/order-statistic empirical quantile."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(1, int(math.ceil(max(0.0, min(1.0, q)) * len(ordered))))
+    return ordered[min(len(ordered) - 1, rank - 1)]
+
+
+def median(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
 
 
 def normal_interval_z(level: float) -> float:
@@ -568,16 +592,7 @@ class CalibratedEnsembleModel:
         return probs, means, variances, mean(scores)
 
     def calibrate(self, x_cal: list[list[float]], y_cal: list[list[float]]) -> None:
-        ratios = [[] for _ in TARGET_COLS]
-        for x, y in zip(x_cal, y_cal):
-            _, mu, var, _ = self.predict_one_raw(x)
-            for k, value in enumerate(y):
-                sd = math.sqrt(max(var[k], 1e-9))
-                ratios[k].append(abs(value - mu[k]) / max(1.64485 * sd, 1e-9))
-        self.variance_scale = []
-        for values in ratios:
-            scale = quantile(values, 0.88) if values else 1.0
-            self.variance_scale.append(clamp(scale, 0.55, 1.55) ** 2)
+        apply_common_continuous_calibration(self, x_cal, y_cal)
 
     def predict_one(self, x: list[float]) -> tuple[list[float], list[float], list[float], float]:
         p, mu, var, score = self.predict_one_raw(x)
@@ -610,7 +625,7 @@ class CalibratedEnsembleModel:
 
 
 class PriorBaseline:
-    name = "random_prior_baseline"
+    name = "class_prior_baseline"
 
     def __init__(self, y_disc: list[int], y_cont: list[list[float]], seed: int) -> None:
         counts = [1.0 for _ in TOPOLOGIES]
@@ -623,20 +638,25 @@ class PriorBaseline:
         self.variance_scale = [1.0 for _ in TARGET_COLS]
 
     def calibrate(self, x_cal: list[list[float]], y_cal: list[list[float]]) -> None:
-        ratios = [[] for _ in TARGET_COLS]
-        for y in y_cal:
-            for k, value in enumerate(y):
-                ratios[k].append(abs(value - self.y_mean[k]) / max(1.64485 * self.y_std[k], 1e-9))
-        self.variance_scale = [clamp(quantile(vals, 0.9), 0.65, 1.65) ** 2 if vals else 1.0 for vals in ratios]
+        apply_common_continuous_calibration(self, x_cal, y_cal)
+
+    def predict_one_raw(self, x: list[float]) -> tuple[list[float], list[float], list[float], float]:
+        return self.priors[:], self.y_mean[:], [max(s * s, 1e-8) for s in self.y_std], 0.0
 
     def topology_proba(self, x_rows: list[list[float]]) -> list[list[float]]:
         return [self.priors[:] for _ in x_rows]
 
     def continuous_mean_var(self, x_rows: list[list[float]]) -> tuple[list[list[float]], list[list[float]]]:
-        return (
-            [self.y_mean[:] for _ in x_rows],
-            [[max(self.y_std[k] ** 2 * self.variance_scale[k], 1e-8) for k in range(len(TARGET_COLS))] for _ in x_rows],
-        )
+        means, variances = [], []
+        for row in x_rows:
+            _, mu, var, _ = self.predict_one(row)
+            means.append(mu)
+            variances.append(var)
+        return means, variances
+
+    def predict_one(self, x: list[float]) -> tuple[list[float], list[float], list[float], float]:
+        p, mu, var, score = self.predict_one_raw(x)
+        return p, mu, [max(var[i] * self.variance_scale[i], 1e-8) for i in range(len(var))], score
 
     def ood_score(self, x_rows: list[list[float]]) -> list[float]:
         return [0.0 for _ in x_rows]
@@ -674,21 +694,20 @@ class CentroidBaseline:
         return [v / sum(exps) for v in exps], min_dist
 
     def calibrate(self, x_cal: list[list[float]], y_cal: list[list[float]]) -> None:
-        ratios = [[] for _ in TARGET_COLS]
-        for x, y in zip(x_cal, y_cal):
-            _, mu, var, _ = self.predict_one(x)
-            for k, value in enumerate(y):
-                ratios[k].append(abs(value - mu[k]) / max(1.64485 * math.sqrt(var[k]), 1e-9))
-        self.variance_scale = [clamp(quantile(vals, 0.9), 0.65, 1.75) ** 2 if vals else 1.0 for vals in ratios]
+        apply_common_continuous_calibration(self, x_cal, y_cal)
 
-    def predict_one(self, x: list[float]) -> tuple[list[float], list[float], list[float], float]:
+    def predict_one_raw(self, x: list[float]) -> tuple[list[float], list[float], list[float], float]:
         p, score = self._proba_score(x)
         means = []
         variances = []
         for k in range(len(TARGET_COLS)):
             means.append(sum(p[c] * self.class_target_means[c][k] for c in range(len(TOPOLOGIES))))
-            variances.append(sum(p[c] * self.class_target_vars[c][k] for c in range(len(TOPOLOGIES))) * self.variance_scale[k])
+            variances.append(sum(p[c] * self.class_target_vars[c][k] for c in range(len(TOPOLOGIES))))
         return p, means, variances, score
+
+    def predict_one(self, x: list[float]) -> tuple[list[float], list[float], list[float], float]:
+        p, means, variances, score = self.predict_one_raw(x)
+        return p, means, [max(variances[i] * self.variance_scale[i], 1e-8) for i in range(len(variances))], score
 
     def topology_proba(self, x_rows: list[list[float]]) -> list[list[float]]:
         return [self.predict_one(row)[0] for row in x_rows]
@@ -705,22 +724,57 @@ class CentroidBaseline:
         return [self.predict_one(row)[3] for row in x_rows]
 
 
+def apply_common_continuous_calibration(model, x_cal: list[list[float]], y_cal: list[list[float]]) -> list[dict]:
+    """Apply the one locked calibration rule to every continuous model."""
+    n_cal = len(y_cal)
+    q_level = min(1.0, math.ceil((n_cal + 1) * 0.90) / n_cal) if n_cal else 1.0
+    factors = []
+    model.variance_scale = []
+    model.calibration_factors = []
+    for k, target in enumerate(TARGET_COLS):
+        residuals = []
+        for x, y in zip(x_cal, y_cal):
+            _, mu, var, _ = model.predict_one_raw(x)
+            sigma = math.sqrt(max(var[k], 1e-9))
+            residuals.append(abs(y[k] - mu[k]) / max(sigma, 1e-9))
+        q_residual = empirical_higher_quantile(residuals, q_level) if residuals else 1.0
+        sd_multiplier = q_residual / 1.6448536269514722
+        variance_multiplier = sd_multiplier ** 2
+        model.variance_scale.append(variance_multiplier)
+        row = {
+            "seed": getattr(model, "seed", ""),
+            "model_name": model.name,
+            "target": target,
+            "n_calibration": n_cal,
+            "calibration_target_level": 0.90,
+            "finite_sample_quantile_level": q_level,
+            "residual_quantile": q_residual,
+            "sd_multiplier": sd_multiplier,
+            "variance_multiplier": variance_multiplier,
+            "calibration_rule": "r=abs(y-mu)/max(sigma,epsilon); higher empirical quantile at min(1,ceil((n_cal+1)*0.90)/n_cal); variance=sd_multiplier^2",
+        }
+        factors.append(row)
+    model.calibration_factors = factors
+    return factors
+
+
 def entropy(probs: list[float]) -> float:
     return -sum(max(p, 1e-12) * math.log(max(p, 1e-12)) for p in probs)
 
 
-def evaluate_model(model, x_rows: list[list[float]], y_disc: list[int], y_cont: list[list[float]], seed: int, model_name: str, modality_set: str, regime: str, pcm_mean: float | str = "") -> tuple[dict, list[dict]]:
+def evaluate_model(model, x_rows: list[list[float]], y_disc: list[int], y_cont: list[list[float]], seed: int, model_name: str, modality_set: str, regime: str, pcm_mean: float | str = "", target_scale: list[float] | None = None, counts: dict | None = None) -> tuple[dict, list[dict]]:
     probs = model.topology_proba(x_rows)
     pred_disc = [max(range(len(p)), key=lambda i: p[i]) for p in probs]
     acc = sum(1 for t, p in zip(y_disc, pred_disc) if t == p) / max(len(y_disc), 1)
     means, variances = model.continuous_mean_var(x_rows)
     mae_raw = mean(abs(y_cont[i][k] - means[i][k]) for i in range(len(y_cont)) for k in range(len(TARGET_COLS)))
-    target_scale = getattr(model, "y_std", column_stats(y_cont)[1])
+    if target_scale is None:
+        raise ValueError("A frozen train-derived target scale vector is required for evaluation")
     mae_scaled = mean(abs(y_cont[i][k] - means[i][k]) / max(target_scale[k], 1e-9) for i in range(len(y_cont)) for k in range(len(TARGET_COLS)))
     cal_rows = interval_rows(means, variances, y_cont, seed, model_name, modality_set, regime)
-    cov90 = mean([r["empirical_coverage"] for r in cal_rows if r["nominal_coverage"] == 0.9])
-    cov95 = mean([r["empirical_coverage"] for r in cal_rows if r["nominal_coverage"] == 0.95])
-    width90 = mean([r["mean_interval_width"] for r in cal_rows if r["nominal_coverage"] == 0.9])
+    coverage = {level: mean([r["empirical_coverage"] for r in cal_rows if r["nominal_coverage"] == level]) for level in (0.5, 0.8, 0.9, 0.95)}
+    widths = {level: mean([r["mean_interval_width"] for r in cal_rows if r["nominal_coverage"] == level]) for level in (0.5, 0.8, 0.9, 0.95)}
+    counts = counts or {}
     summary = {
         "seed": seed,
         "model_name": model_name,
@@ -730,14 +784,25 @@ def evaluate_model(model, x_rows: list[list[float]], y_disc: list[int], y_cont: 
         "topology_acc": acc,
         "continuous_mae_raw": mae_raw,
         "continuous_mae_scaled": mae_scaled,
-        "coverage_90": cov90,
-        "coverage_90_error": abs(cov90 - 0.90),
-        "coverage_95": cov95,
-        "coverage_95_error": abs(cov95 - 0.95),
-        "mean_interval_width_90": width90,
+        "coverage_50": coverage[0.5],
+        "coverage_80": coverage[0.8],
+        "coverage_90": coverage[0.9],
+        "coverage_95": coverage[0.95],
+        "coverage_50_error": abs(coverage[0.5] - 0.50),
+        "coverage_80_error": abs(coverage[0.8] - 0.80),
+        "coverage_90_error": abs(coverage[0.9] - 0.90),
+        "coverage_95_error": abs(coverage[0.95] - 0.95),
+        "mean_interval_width_50": widths[0.5],
+        "mean_interval_width_80": widths[0.8],
+        "mean_interval_width_90": widths[0.9],
+        "mean_interval_width_95": widths[0.95],
         "posterior_entropy": mean([entropy(p) for p in probs]),
         "ood_score_mean": mean(model.ood_score(x_rows)),
         "pcm_sigma_1": pcm_mean,
+        "n_train": counts.get("n_train", ""),
+        "n_calibration": counts.get("n_calibration", ""),
+        "n_standard_test": counts.get("n_standard_test", ""),
+        "n_shift": counts.get("n_shift", ""),
     }
     return summary, cal_rows
 
@@ -835,21 +900,94 @@ def aggregate(rows: list[dict], group_keys: list[str], metrics: list[str]) -> li
             vals = [float(r[metric]) for r in group if r.get(metric, "") != ""]
             row[f"{metric}_mean"] = mean(vals) if vals else ""
             row[f"{metric}_std"] = std(vals) if vals else ""
+            row[f"{metric}_min"] = min(vals) if vals else ""
+            row[f"{metric}_max"] = max(vals) if vals else ""
+            row[f"{metric}_median"] = median(vals) if vals else ""
         out.append(row)
     return rounded_rows(out)
 
 
-def build_models(x_train, y_disc, y_cont, x_cal, y_cal, cfg, seed, include_baselines: bool = True):
+def paired_bootstrap(values: list[float], iterations: int = 10000, seed: int = 6801) -> tuple[float, float]:
+    if not values:
+        return "", ""
+    rng = random.Random(seed)
+    means = []
+    for _ in range(iterations):
+        means.append(mean([values[rng.randrange(len(values))] for _ in values]))
+    means.sort()
+    lo = means[int(math.floor(0.025 * (len(means) - 1)))]
+    hi = means[int(math.ceil(0.975 * (len(means) - 1)))]
+    return lo, hi
+
+
+def build_paired_comparisons(metrics_rows: list[dict]) -> list[dict]:
+    metric_names = [
+        "topology_acc", "continuous_mae_raw", "continuous_mae_scaled",
+        "coverage_50", "coverage_80", "coverage_90", "coverage_95",
+        "mean_interval_width_50", "mean_interval_width_80", "mean_interval_width_90", "mean_interval_width_95",
+        "posterior_entropy", "ood_score_mean", "pcm_sigma_0_25", "pcm_sigma_0_5", "pcm_sigma_1_0", "pcm_sigma_2_0",
+    ]
+    pairs = [
+        ("model", "class_prior_baseline", "nearest_centroid_baseline", "pxrd_shg_iso", "pxrd_shg_iso"),
+        ("model", "class_prior_baseline", "v32_calibrated_ensemble", "pxrd_shg_iso", "pxrd_shg_iso"),
+        ("model", "nearest_centroid_baseline", "v32_calibrated_ensemble", "pxrd_shg_iso", "pxrd_shg_iso"),
+        ("modality", "pxrd", "pxrd_shg", "v32_calibrated_ensemble", "v32_calibrated_ensemble"),
+        ("modality", "pxrd", "pxrd_shg_iso", "v32_calibrated_ensemble", "v32_calibrated_ensemble"),
+        ("modality", "pxrd_shg", "pxrd_shg_iso", "v32_calibrated_ensemble", "v32_calibrated_ensemble"),
+    ]
+    higher_is_better = {"topology_acc", "coverage_50", "coverage_80", "coverage_90", "coverage_95", "ood_score_mean"}
+    rows = []
+    for kind, a, b, a_model, b_model in pairs:
+        for metric in metric_names:
+            selected = [r for r in metrics_rows if r.get("regime") == "standard_test" and r.get("model_name") == a_model and r.get("modality_set") == a and r.get(metric, "") != ""] if kind == "modality" else [r for r in metrics_rows if r.get("regime") == "standard_test" and r.get("model_name") == a and r.get("modality_set") == a_model and r.get(metric, "") != ""]
+            selected_b = [r for r in metrics_rows if r.get("regime") == "standard_test" and r.get("model_name") == b_model and r.get("modality_set") == b and r.get(metric, "") != ""] if kind == "modality" else [r for r in metrics_rows if r.get("regime") == "standard_test" and r.get("model_name") == b and r.get("modality_set") == b_model and r.get(metric, "") != ""]
+            by_seed_a = {int(r["seed"]): float(r[metric]) for r in selected}
+            by_seed_b = {int(r["seed"]): float(r[metric]) for r in selected_b}
+            seeds = sorted(set(by_seed_a) & set(by_seed_b))
+            if not seeds:
+                continue
+            diffs = [by_seed_a[s] - by_seed_b[s] for s in seeds]
+            ci_lo, ci_hi = paired_bootstrap(diffs, 10000, 6801 + len(rows))
+            rows.append({
+                "comparison_id": f"{kind}:{a}_vs_{b}",
+                "metric": metric,
+                "model_or_modality_A": a,
+                "model_or_modality_B": b,
+                "n_paired_seeds": len(seeds),
+                "mean_A": mean([by_seed_a[s] for s in seeds]),
+                "mean_B": mean([by_seed_b[s] for s in seeds]),
+                "mean_paired_difference_A_minus_B": mean(diffs),
+                "sample_sd_paired_difference": std(diffs),
+                "median_paired_difference": median(diffs),
+                "min_paired_difference": min(diffs),
+                "max_paired_difference": max(diffs),
+                "bootstrap_95ci_low": ci_lo,
+                "bootstrap_95ci_high": ci_hi,
+                "bootstrap_iterations": 10000,
+                "bootstrap_seed": 6801 + len(rows),
+                "interpretation_direction": "higher_is_better" if metric in higher_is_better else "lower_is_better",
+            })
+    return rounded_rows(rows)
+
+
+def build_models(x_train, y_disc, y_cont, x_cal, y_cal, cfg, seed, target_scale: list[float], include_baselines: bool = True):
     main = CalibratedEnsembleModel(x_train, y_disc, y_cont, cfg, seed)
+    main.target_scale_train = target_scale[:]
     main.calibrate(x_cal, y_cal)
+    factor_rows = list(main.calibration_factors)
     models = [(main.name, main)]
     if include_baselines:
         prior = PriorBaseline(y_disc, y_cont, seed)
+        prior.target_scale_train = target_scale[:]
         prior.calibrate(x_cal, y_cal)
         centroid = CentroidBaseline(x_train, y_disc, y_cont)
+        centroid.seed = seed
+        centroid.target_scale_train = target_scale[:]
         centroid.calibrate(x_cal, y_cal)
         models.extend([(prior.name, prior), (centroid.name, centroid)])
-    return models
+        factor_rows.extend(prior.calibration_factors)
+        factor_rows.extend(centroid.calibration_factors)
+    return models, factor_rows
 
 
 def run_seed(seed: int, cfg: dict):
@@ -857,6 +995,7 @@ def run_seed(seed: int, cfg: dict):
     write_seed_data(seed, rows, cfg)
     by_split = {split: [row for row in rows if row["split"] == split] for split in ["train", "calibration", "standard_test", "noise_shift", "topology_overlap"]}
     metrics_rows, cal_rows, pcm_rows, ood_rows, baseline_rows = [], [], [], [], []
+    scale_rows, calibration_factor_rows, scale_application_rows = [], [], []
     representative = None
     for modality in ["pxrd", "pxrd_shg", "pxrd_shg_iso"]:
         x_train, y_disc_train, y_cont_train = select_xy(by_split["train"], modality)
@@ -864,19 +1003,48 @@ def run_seed(seed: int, cfg: dict):
         x_test, y_disc_test, y_cont_test = select_xy(by_split["standard_test"], modality)
         x_noise, y_noise, c_noise = select_xy(by_split["noise_shift"], modality)
         x_overlap, y_overlap, c_overlap = select_xy(by_split["topology_overlap"], modality)
-        models = build_models(x_train, y_disc_train, y_cont_train, x_cal, y_cont_cal, cfg, seed + 37 * len(modality), include_baselines=(modality == "pxrd_shg_iso"))
+        train_mean, target_scale = column_stats(y_cont_train)
+        for target, mu, sd in zip(TARGET_COLS, train_mean, target_scale):
+            scale_rows.append({
+                "seed": seed,
+                "modality_set": modality,
+                "target": target,
+                "train_mean": mu,
+                "train_sample_sd": sd,
+                "n_train": len(y_cont_train),
+                "source_split": "train",
+                "calculation_rule": "sample standard deviation with denominator n-1; frozen before model fitting/evaluation",
+            })
+        counts = {
+            "n_train": len(by_split["train"]),
+            "n_calibration": len(by_split["calibration"]),
+            "n_standard_test": len(by_split["standard_test"]),
+            "n_shift": len(by_split["noise_shift"]),
+        }
+        models, factors = build_models(x_train, y_disc_train, y_cont_train, x_cal, y_cont_cal, cfg, seed + 37 * len(modality), target_scale, include_baselines=True)
+        for row in factors:
+            row["seed"] = seed
+            row["modality_set"] = modality
+        calibration_factor_rows.extend(factors)
+        scale_hash = hashlib.sha256(json.dumps(target_scale, separators=(",", ":")).encode("utf-8")).hexdigest()
+        for model_name, model in models:
+            for target, sd in zip(TARGET_COLS, target_scale):
+                scale_application_rows.append({"seed": seed, "modality_set": modality, "model_name": model_name, "target": target, "train_sample_sd": sd, "scale_vector_sha256": scale_hash, "application_rule": "identical frozen train-derived vector passed to model before evaluation"})
         main_model = models[0][1]
         pcm_standard = compute_pcm(main_model, x_test, cfg, seed, "standard_test")
         pcm_rows.extend([dict(row, modality_set=modality, model_name=main_model.name) for row in pcm_standard])
         pcm_sigma_1 = next(row["pcm_mean"] for row in pcm_standard if row["sigma"] == 1.0)
         for model_name, model in models:
-            summary, cal = evaluate_model(model, x_test, y_disc_test, y_cont_test, seed, model_name, modality, "standard_test", pcm_sigma_1 if model_name == main_model.name else "")
+            summary, cal = evaluate_model(model, x_test, y_disc_test, y_cont_test, seed, model_name, modality, "standard_test", pcm_sigma_1 if model_name == main_model.name else "", target_scale, counts)
+            if model_name == main_model.name:
+                for pcm_row in pcm_standard:
+                    summary[f"pcm_sigma_{str(pcm_row['sigma']).replace('.', '_')}"] = pcm_row["pcm_mean"]
             metrics_rows.append(summary)
             cal_rows.extend(cal)
             if model_name != main_model.name:
                 baseline_rows.append(summary)
         for regime, x_reg, y_reg, c_reg in [("noise_shift", x_noise, y_noise, c_noise), ("topology_overlap", x_overlap, y_overlap, c_overlap)]:
-            shifted_summary, shifted_cal = evaluate_model(main_model, x_reg, y_reg, c_reg, seed, main_model.name, modality, regime, "")
+            shifted_summary, shifted_cal = evaluate_model(main_model, x_reg, y_reg, c_reg, seed, main_model.name, modality, regime, "", target_scale, counts)
             standard_scores = main_model.ood_score(x_test)
             shifted_scores = main_model.ood_score(x_reg)
             shifted_summary["ood_auc_vs_standard"] = roc_auc(standard_scores, shifted_scores)
@@ -903,7 +1071,7 @@ def run_seed(seed: int, cfg: dict):
                 "y_disc": y_disc_test,
                 "y_cont": y_cont_test,
             }
-    return rows, representative, metrics_rows, cal_rows, pcm_rows, ood_rows, baseline_rows
+    return rows, representative, metrics_rows, cal_rows, pcm_rows, ood_rows, baseline_rows, scale_rows, calibration_factor_rows, scale_application_rows
 
 
 def write_seed_data(seed: int, rows: list[dict], cfg: dict) -> None:
@@ -1092,7 +1260,7 @@ def plot_pipeline(path: Path, mode: str) -> None:
     boxes = [
         ("REFERENCE Z", "LATENTS BY CONSTRUCTION", (224, 238, 255)),
         ("PROXY TOKENS", "PXRD SHG ISOTHERM", (228, 246, 232)),
-        ("BASELINES", "RANDOM + CENTROID", (255, 243, 219)),
+        ("BASELINES", "CLASS PRIOR + CENTROID", (255, 243, 219)),
         ("V32 MODEL", "GAUSSIAN + RIDGE ENSEMBLE", (238, 230, 255)),
         ("METRICS", "CALIBRATION PCM OOD", (255, 229, 232)),
     ]
@@ -1106,7 +1274,7 @@ def plot_pipeline(path: Path, mode: str) -> None:
             c.line(x + 220, 240, x + 212, 232, (45, 45, 45), 3)
             c.line(x + 220, 240, x + 212, 248, (45, 45, 45), 3)
         x += 225
-    notes = ["QUICK MODE REGENERATES ALL REQUIRED OUTPUTS", "FULL MODE RUNS SEEDS 0-4", "PATH 2 REMAINS A PROXY-TOKEN STRESS TEST", "CLAIMS STAY WITHIN SYNTHETIC BENCHMARK BEHAVIOR"]
+    notes = ["SMOKE TEST IS NON-MANUSCRIPT EXECUTION CHECK ONLY", "FULL MODE RUNS SEEDS 0-9", "PATH 2 REMAINS A PROXY-TOKEN STRESS TEST", "CLAIMS STAY WITHIN SYNTHETIC BENCHMARK BEHAVIOR"]
     for i, note in enumerate(notes):
         c.rect(70, 390 + 55 * i, 1120, 428 + 55 * i, fill=(248, 250, 252), outline=(210, 216, 222))
         c.text(92, 402 + 55 * i, note, scale=2)
@@ -1150,21 +1318,19 @@ def plot_posterior(path: Path, representative: dict) -> None:
     c.save(path)
 
 
-def plot_calibration(path: Path, cal_agg: list[dict]) -> None:
+def plot_calibration(path: Path, seed_aggregate: list[dict]) -> None:
     c = Canvas()
     c.text(44, 34, "FIGURE 4  SYNTHETIC PATH 1 CALIBRATION BEHAVIOR", scale=3)
     x0, y0, x1, y1 = 130, 145, 1060, 575
     axes(c, x0, y0, x1, y1, "EMPIRICAL VS NOMINAL", "NOMINAL COVERAGE", "EMPIRICAL COVERAGE")
     c.line(x0, y1, x1, y0, (170, 170, 170), 2)
     by_level = {}
-    for row in cal_agg:
-        if row["model_name"] == "v32_calibrated_ensemble" and row["modality_set"] == "pxrd_shg_iso" and row["regime"] == "standard_test":
-            by_level.setdefault(float(row["nominal_coverage"]), []).append(row)
+    for row in seed_aggregate:
+        by_level.setdefault(float(row["nominal_level"]), []).append(row)
     points = []
     for level in sorted(by_level):
-        vals = [float(r["empirical_coverage_mean"]) for r in by_level[level]]
-        errs = [float(r["empirical_coverage_std"]) for r in by_level[level]]
-        emp, err = mean(vals), mean(errs)
+        vals = [float(r["seed_mean_target_coverage"]) for r in by_level[level]]
+        emp, err = mean(vals), std(vals)
         px, py = int(x0 + level * (x1 - x0)), int(y1 - emp * (y1 - y0))
         points.append((px, py))
         c.line(px, py - int(err * (y1 - y0)), px, py + int(err * (y1 - y0)), (48, 103, 170), 2)
@@ -1235,8 +1401,8 @@ def plot_baseline(path: Path, baseline_agg: list[dict]) -> None:
     c = Canvas()
     c.text(44, 34, "FIGURE 7  BASELINE COMPARISON IN PATH 1", scale=3)
     rows = [r for r in baseline_agg if r["modality_set"] == "pxrd_shg_iso"]
-    order = ["random_prior_baseline", "nearest_centroid_baseline", "v32_calibrated_ensemble"]
-    labels = {"random_prior_baseline": "RANDOM", "nearest_centroid_baseline": "CENTROID", "v32_calibrated_ensemble": "V32"}
+    order = ["class_prior_baseline", "nearest_centroid_baseline", "v32_calibrated_ensemble"]
+    labels = {"class_prior_baseline": "CLASS PRIOR", "nearest_centroid_baseline": "CENTROID", "v32_calibrated_ensemble": "ENSEMBLE"}
     by_model = {r["model_name"]: r for r in rows}
     axes(c, 110, 150, 1100, 575, "TOPOLOGY ACCURACY", "MODEL", "ACC")
     colors = [(180, 180, 180), (90, 150, 115), (67, 124, 185)]
@@ -1251,22 +1417,17 @@ def plot_baseline(path: Path, baseline_agg: list[dict]) -> None:
 
 
 def write_figures(representative: dict, tables: dict, mode: str) -> None:
-    plot_pipeline(ROOT / "figures/Figure_2_path1_pipeline.png", mode)
-    plot_posterior(ROOT / "figures/Figure_3_posterior_examples.png", representative)
-    plot_calibration(ROOT / "figures/Figure_4_calibration.png", tables["calibration"])
-    plot_calibration(ROOT / "figures/Figure_4_calibration_error_width.png", tables["calibration"])
-    plot_modality(ROOT / "figures/Figure_5_modality_ablation.png", tables["modality"])
-    plot_modality(ROOT / "figures/Figure_5_modality_gain.png", tables["modality"])
-    plot_pcm_ood(ROOT / "figures/Figure_6_pcm_ood.png", tables["pcm"], tables["ood"])
-    plot_pcm_ood(ROOT / "figures/Figure_6_pcm_sigma_sweep.png", tables["pcm"], tables["ood"])
-    plot_baseline(ROOT / "figures/Figure_7_baseline_comparison.png", tables["baseline"])
+    # Legacy diagnostic plot files were not consumed by the manuscript exporter.
+    # Manuscript-facing figures are generated only by scripts/07_export_manuscript_figures.py.
+    return
 
 
 def build_all_outputs(cfg: dict):
     all_rows, representatives = [], []
     metrics_rows, cal_rows, pcm_rows, ood_rows, baseline_seed_rows = [], [], [], [], []
+    scale_rows, calibration_factor_rows, scale_application_rows = [], [], []
     for seed in cfg["seeds"]:
-        rows, rep, metrics, cal, pcm, ood, baseline = run_seed(int(seed), cfg)
+        rows, rep, metrics, cal, pcm, ood, baseline, scales, factors, applications = run_seed(int(seed), cfg)
         all_rows.extend(rows)
         representatives.append(rep)
         metrics_rows.extend(metrics)
@@ -1274,6 +1435,33 @@ def build_all_outputs(cfg: dict):
         pcm_rows.extend(pcm)
         ood_rows.extend(ood)
         baseline_seed_rows.extend(baseline)
+        scale_rows.extend(scales)
+        calibration_factor_rows.extend(factors)
+        scale_application_rows.extend(applications)
+    cal_rows = [dict(row, source_profile=cfg["mode"]) for row in cal_rows]
+    canonical_rows = [
+        {
+            "seed": row["seed"],
+            "target": row["target"],
+            "nominal_level": row["nominal_coverage"],
+            "empirical_coverage": row["empirical_coverage"],
+            "source_profile": row["source_profile"],
+        }
+        for row in cal_rows
+        if row["model_name"] == "v32_calibrated_ensemble"
+        and row["modality_set"] == "pxrd_shg_iso"
+        and row["regime"] == "standard_test"
+    ]
+    calibration_seed_aggregate = aggregate_target_coverage_by_seed(
+        canonical_rows,
+        expected_seeds=cfg["seeds"],
+        expected_profile=cfg["mode"],
+    )["seed_aggregate_rows"]
+    write_csv(
+        ROOT / "source_data/calibration_seed_aggregate_coverage.csv",
+        rounded_rows(calibration_seed_aggregate, digits=7),
+        ["seed", "nominal_level", "n_targets", "seed_mean_target_coverage", "aggregation_stage", "source_profile"],
+    )
     main_standard = [r for r in metrics_rows if r["model_name"] == "v32_calibrated_ensemble" and r["regime"] == "standard_test"]
     modality_agg = aggregate(main_standard, ["model_name", "modality_set"], ["topology_acc", "continuous_mae_scaled", "coverage_90", "coverage_95", "mean_interval_width_90", "posterior_entropy", "pcm_sigma_1", "ood_score_mean"])
     baseline_standard = [r for r in metrics_rows if r["modality_set"] == "pxrd_shg_iso" and r["regime"] == "standard_test"]
@@ -1294,11 +1482,12 @@ def build_all_outputs(cfg: dict):
         "n_shift_per_seed": cfg["n_shift"],
         "n_topologies": len(TOPOLOGIES),
         "modalities": "PXRD; SHG; isotherm",
-        "runtime_mode_note": "--quick regenerates all required outputs; --full runs the larger repeated-seed benchmark",
+        "runtime_mode_note": "--smoke-test is execution verification only; --full is the sole manuscript benchmark",
     }
-    write_core_tables(dataset_summary, modality_agg, shifted_agg, cal_agg, pcm_agg, baseline_agg, gain_rows, pcm_ood_hardening, metrics_rows, cal_rows, pcm_rows, ood_rows)
+    paired_rows = build_paired_comparisons(metrics_rows)
+    write_core_tables(dataset_summary, modality_agg, shifted_agg, cal_agg, pcm_agg, baseline_agg, gain_rows, pcm_ood_hardening, metrics_rows, cal_rows, pcm_rows, ood_rows, scale_rows, calibration_factor_rows, paired_rows, scale_application_rows)
     write_posterior_example(representatives[0], cfg)
-    table_bundle = {"modality": modality_agg, "baseline": baseline_agg, "shifted": shifted_agg, "calibration": cal_agg, "pcm": pcm_agg, "ood": ood_agg, "gain": gain_rows, "pcm_ood": pcm_ood_hardening, "dataset": dataset_summary}
+    table_bundle = {"modality": modality_agg, "baseline": baseline_agg, "shifted": shifted_agg, "calibration": cal_agg, "calibration_seed_aggregate": calibration_seed_aggregate, "pcm": pcm_agg, "ood": ood_agg, "gain": gain_rows, "pcm_ood": pcm_ood_hardening, "dataset": dataset_summary, "paired": paired_rows, "scales": scale_rows, "calibration_factors": calibration_factor_rows, "scale_applications": scale_application_rows}
     return representatives[0], table_bundle
 
 
@@ -1357,12 +1546,12 @@ def build_pcm_ood_summary(pcm_agg: list[dict], ood_agg: list[dict]) -> list[dict
     return rounded_rows(rows)
 
 
-def write_core_tables(dataset_summary, modality_agg, shifted_agg, cal_agg, pcm_agg, baseline_agg, gain_rows, pcm_ood_hardening, metrics_rows, cal_rows, pcm_rows, ood_rows) -> None:
+def write_core_tables(dataset_summary, modality_agg, shifted_agg, cal_agg, pcm_agg, baseline_agg, gain_rows, pcm_ood_hardening, metrics_rows, cal_rows, pcm_rows, ood_rows, scale_rows, calibration_factor_rows, paired_rows, scale_application_rows) -> None:
     write_csv(ROOT / "tables/Table_1_dataset_summary.csv", [dataset_summary])
     write_csv(ROOT / "tables/Table_2_metrics_summary.csv", modality_agg)
     write_csv(ROOT / "tables/Table_3_ablation_summary.csv", modality_agg)
     write_path2_template()
-    seedwise_fields = ["seed", "model_name", "modality_set", "regime", "n_cases", "topology_acc", "continuous_mae_scaled", "coverage_90", "coverage_95", "mean_interval_width_90", "coverage_90_error", "coverage_95_error", "posterior_entropy", "pcm_sigma_1", "ood_score_mean"]
+    seedwise_fields = ["seed", "model_name", "modality_set", "regime", "n_cases", "topology_acc", "continuous_mae_raw", "continuous_mae_scaled", "coverage_50", "coverage_80", "coverage_90", "coverage_95", "mean_interval_width_50", "mean_interval_width_80", "mean_interval_width_90", "mean_interval_width_95", "coverage_50_error", "coverage_80_error", "coverage_90_error", "coverage_95_error", "posterior_entropy", "pcm_sigma_0_25", "pcm_sigma_0_5", "pcm_sigma_1_0", "pcm_sigma_2_0", "ood_score_mean", "n_train", "n_calibration", "n_standard_test", "n_shift"]
     write_csv(ROOT / "tables/Table_5_seedwise_metrics.csv", rounded_rows([r for r in metrics_rows if r["model_name"] == "v32_calibrated_ensemble" and r["regime"] == "standard_test"]), seedwise_fields)
     write_csv(ROOT / "tables/Table_6_difficulty_summary.csv", difficulty_summary_rows())
     write_csv(ROOT / "tables/Table_7_shifted_regime_summary.csv", shifted_agg)
@@ -1373,6 +1562,11 @@ def write_core_tables(dataset_summary, modality_agg, shifted_agg, cal_agg, pcm_a
     write_csv(ROOT / "tables/Table_12_calibration_error_summary.csv", cal_agg)
     write_csv(ROOT / "tables/Table_13_ood_pcm_hardening_summary.csv", pcm_ood_hardening)
     write_csv(ROOT / "results/metrics/seedwise_metrics.csv", rounded_rows([r for r in metrics_rows if r["model_name"] == "v32_calibrated_ensemble" and r["regime"] == "standard_test"]), seedwise_fields)
+    write_csv(
+        ROOT / "results/metrics/calibration_seedwise_coverage.csv",
+        rounded_rows(cal_rows),
+        ["seed", "model_name", "modality_set", "regime", "target", "nominal_coverage", "empirical_coverage", "source_profile"],
+    )
     write_csv(ROOT / "results/metrics/baseline_comparison.csv", baseline_agg)
     write_csv(ROOT / "results/metrics/modality_gain_summary.csv", gain_rows)
     write_csv(ROOT / "results/metrics/calibration_error_summary.csv", cal_agg)
@@ -1381,21 +1575,25 @@ def write_core_tables(dataset_summary, modality_agg, shifted_agg, cal_agg, pcm_a
     write_csv(ROOT / "results/metrics/calibration_width_tradeoff.csv", cal_agg)
     write_csv(ROOT / "results/metrics/pcm_sigma_sweep.csv", pcm_agg)
     write_csv(ROOT / "results/metrics/pcm_sigma_sweep_seedwise.csv", rounded_rows(pcm_rows))
-    write_csv(ROOT / "results/metrics/ood_summary_v32.csv", aggregate(ood_rows, ["model_name", "modality_set", "regime"], ["ood_auc_vs_standard", "standard_score_mean", "shifted_score_mean", "standard_score_std", "shifted_score_std"]))
-    write_csv(ROOT / "results/metrics/ood_seedwise_v32.csv", rounded_rows(ood_rows))
+    write_csv(ROOT / "results/metrics/ood_summary.csv", aggregate(ood_rows, ["model_name", "modality_set", "regime"], ["ood_auc_vs_standard", "standard_score_mean", "shifted_score_mean", "standard_score_std", "shifted_score_std"]))
+    write_csv(ROOT / "results/metrics/ood_seedwise.csv", rounded_rows(ood_rows))
     write_csv(ROOT / "results/metrics/ablation_summary.csv", modality_agg)
     write_csv(ROOT / "results/metrics/calibration_summary.csv", cal_agg)
     write_csv(ROOT / "results/metrics/pcm_summary.csv", pcm_agg)
     write_csv(ROOT / "results/metrics/ood_summary.csv", aggregate(ood_rows, ["model_name", "modality_set", "regime"], ["ood_auc_vs_standard", "standard_score_mean", "shifted_score_mean", "standard_score_std", "shifted_score_std"]))
+    write_csv(ROOT / "source_data/train_target_scales_by_seed.csv", rounded_rows(scale_rows), ["seed", "modality_set", "target", "train_mean", "train_sample_sd", "n_train", "source_split", "calculation_rule"])
+    write_csv(ROOT / "source_data/calibration_factors_by_model_seed_target.csv", rounded_rows(calibration_factor_rows), ["seed", "model_name", "modality_set", "target", "n_calibration", "calibration_target_level", "finite_sample_quantile_level", "residual_quantile", "sd_multiplier", "variance_multiplier", "calibration_rule"])
+    write_csv(ROOT / "source_data/target_scale_application_receipts.csv", rounded_rows(scale_application_rows), ["seed", "modality_set", "model_name", "target", "train_sample_sd", "scale_vector_sha256", "application_rule"])
+    write_csv(ROOT / "results/metrics/paired_comparisons.csv", paired_rows)
 
 
 def difficulty_summary_rows() -> list[dict]:
     return [
-        {"difficulty_mechanism": "moderate overlapping topology regimes", "v32_change": "restored moderate topology signal after v31 was near random", "intended_effect": "accuracy above random without a trivial task"},
-        {"difficulty_mechanism": "missing weak peaks", "v32_change": "kept weak-peak dropout with lower probability than v31", "intended_effect": "diagnostic cues may be absent"},
-        {"difficulty_mechanism": "peak drift and token noise", "v32_change": "kept drift/noise but reduced extremes", "intended_effect": "proxy-token perturbations remain meaningful"},
-        {"difficulty_mechanism": "noisy SHG", "v32_change": "probabilistic SHG activity remains imperfect", "intended_effect": "SHG helps topology but is not a deterministic label"},
-        {"difficulty_mechanism": "isotherm-continuous coupling", "v32_change": "isotherm tokens emphasize pore/surface descriptors", "intended_effect": "full modality improves continuous latent inference"},
+        {"difficulty_mechanism": "moderate overlapping topology regimes", "design_note": "retains a non-trivial topology signal without a trivial task", "intended_effect": "accuracy above the class-prior baseline"},
+        {"difficulty_mechanism": "missing weak peaks", "design_note": "weak-peak dropout remains part of the proxy-token stress test", "intended_effect": "diagnostic cues may be absent"},
+        {"difficulty_mechanism": "peak drift and token noise", "design_note": "drift and noise remain bounded and meaningful", "intended_effect": "proxy-token perturbations remain meaningful"},
+        {"difficulty_mechanism": "noisy SHG", "design_note": "SHG activity remains probabilistic rather than deterministic", "intended_effect": "SHG helps topology without defining it"},
+        {"difficulty_mechanism": "isotherm-continuous coupling", "design_note": "isotherm tokens emphasize pore and surface descriptors", "intended_effect": "full modality improves continuous latent inference"},
     ]
 
 
@@ -1424,205 +1622,36 @@ def write_posterior_example(rep: dict, cfg: dict) -> None:
             for target, value in zip(TARGET_COLS, y_cont[case_i]):
                 row[f"reference_{target}"] = value
             rows.append(row)
-    write_csv(ROOT / "results/posterior_samples/posterior_samples_example_v32.csv", rounded_rows(rows))
     write_csv(ROOT / "results/posterior_samples/posterior_samples_example.csv", rounded_rows(rows))
     (ROOT / "results/posterior_samples/README.md").write_text(
-        "# Posterior sample outputs\n\n`posterior_samples_example_v32.csv` contains posterior-like samples from the v32 calibrated ensemble for representative synthetic Path 1 cases. Reference latents are known by construction in Path 1.\n",
+        "# Predictive sample outputs (legacy directory name)\n\n`posterior_samples` is a legacy directory name retained for compatibility. `posterior_samples_example.csv` contains predictive samples and predictive summaries from the independence-factorized predictive representation for representative synthetic Path 1 cases. Continuous targets are represented targetwise, and topology probabilities are not calibrated. The directory name does not imply a joint Bayesian posterior, and these files do not constitute coherent genotype-posterior samples. Reference latents are known by construction in Path 1.\n",
         encoding="utf-8",
     )
 
 
-def copy_manuscript_reference() -> None:
-    target = ROOT / "manuscript/current_manuscript_reference.docx"
-    if target.exists():
-        return
-    candidates = sorted((ROOT / "manuscript").glob("*.docx"))
-    if candidates:
-        shutil.copyfile(candidates[0], target)
-
-
-def write_project_docs(tables: dict, mode: str, runtime_sec: float, full_status: str = "not_run") -> None:
-    files = generated_file_lists()
-    full = next(r for r in tables["modality"] if r["model_name"] == "v32_calibrated_ensemble" and r["modality_set"] == "pxrd_shg_iso")
-    pxrd = next(r for r in tables["modality"] if r["model_name"] == "v32_calibrated_ensemble" and r["modality_set"] == "pxrd")
-    random_base = next(r for r in tables["baseline"] if r["model_name"] == "random_prior_baseline")
-    centroid = next(r for r in tables["baseline"] if r["model_name"] == "nearest_centroid_baseline")
-    full_modality_improves = float(full["continuous_mae_scaled_mean"]) < float(pxrd["continuous_mae_scaled_mean"]) or float(full["mean_interval_width_90_mean"]) < float(pxrd["mean_interval_width_90_mean"])
-    above_random = float(full["topology_acc_mean"]) > float(random_base["topology_acc_mean"])
-    docs = {
-        "docs/v32_runtime_modes.md": f"""# v32 runtime modes
-
-`python scripts/run_all.py --quick` runs seeds {tables['dataset']['seeds']} with reduced sample counts and regenerates every required v32 output. This is the default when no argument is supplied.
-
-`python scripts/run_all.py --full` runs the larger repeated-seed benchmark with seeds 0-4. It is documented as longer-running but remains reproducible.
-
-Most recent run mode: {mode}. Runtime recorded by the script: {runtime_sec:.1f} seconds.
-""",
-        "docs/v32_model_description.md": """# v32 model description
-
-The v32 model is a calibrated bootstrap ensemble. Each member fits a diagonal-Gaussian topology model and a ridge-style continuous latent regressor on a random feature subspace and bootstrap sample. Topology probabilities are averaged across members. Continuous predictions combine ensemble mean, residual variance, and between-member variation.
-
-Calibration split residuals rescale posterior-like intervals before coverage and interval-width metrics are reported. The model also returns posterior-like samples and an OOD score from the Gaussian feature-space distance.
-""",
-        "docs/v32_baseline_description.md": """# v32 baseline description
-
-Two baselines are included. The random-prior baseline predicts topology using training class priors and continuous latents using training-set means. The nearest-centroid baseline uses standardized token-space class centroids for topology probabilities and class-conditional latent means for continuous predictions.
-
-These baselines are simple protocol references for the synthetic Path 1 benchmark.
-""",
-        "docs/v32_modality_interpretation.md": f"""# v32 modality interpretation
-
-In this synthetic Path 1 benchmark, full modality topology accuracy is {float(full['topology_acc_mean']):.3f} +/- {float(full['topology_acc_std']):.3f}. PXRD-only topology accuracy is {float(pxrd['topology_acc_mean']):.3f} +/- {float(pxrd['topology_acc_std']):.3f}.
-
-Full modality mainly improves continuous latent inference when the isotherm-like tokens constrain pore and surface descriptors. Full modality improves at least one key metric relative to PXRD-only: {'yes' if full_modality_improves else 'no'}.
-""",
-        "docs/v32_pcm_ood_interpretation.md": """# v32 PCM and OOD interpretation
-
-PCM is evaluated at sigma values 0.25, 0.5, 1.0, and 2.0. The intended interpretation is posterior stability under controlled proxy-token perturbations: larger sigma should generally produce larger posterior change.
-
-OOD AUC values are reported for synthetic noise-shift and topology-overlap regimes. These are synthetic domain-shift stress tests, not external experimental performance claims.
-""",
-        "docs/methods_insert_for_v32.md": """# Methods insert for v32
-
-In this synthetic Path 1 benchmark, reference latents are known by construction. Proxy phenotype tokens are generated as `x = G(z) + epsilon` from topology, cell, pore, surface, and defect descriptors.
-
-The v32 package adds quick/full runtime modes, random and centroid baselines, and a calibrated Gaussian-plus-ridge ensemble posterior surrogate. Evaluation includes topology accuracy, continuous latent error, empirical interval coverage, calibration error, interval width, modality ablation, PCM, and synthetic shifted-regime OOD behavior.
-
-Path 2 remains a proxy-token stress-test pathway.
-""",
-        "docs/figure_captions_for_v32.md": """# Figure captions for v32
-
-Figure 2 | Synthetic Path 1 hardening workflow with baselines and calibrated ensemble inference.
-Figure 3 | Posterior-like uncertainty for representative synthetic Path 1 cases.
-Figure 4 | Synthetic Path 1 calibration behavior with seed variation.
-Figure 5 | Modality-ablation behavior in a synthetic benchmark.
-Figure 6 | PCM response under proxy-token perturbations and synthetic domain-shift scoring.
-Figure 7 | Baseline comparison in the synthetic Path 1 benchmark.
-""",
-        "docs/results_summary_for_v32.md": f"""# Results summary for v32
-
-In this synthetic Path 1 benchmark, the most recent run used `{mode}` mode. For full PXRD+SHG+isotherm tokens, topology accuracy was {float(full['topology_acc_mean']):.3f} +/- {float(full['topology_acc_std']):.3f}, compared with {float(random_base['topology_acc_mean']):.3f} +/- {float(random_base['topology_acc_std']):.3f} for the random-prior baseline and {float(centroid['topology_acc_mean']):.3f} +/- {float(centroid['topology_acc_std']):.3f} for the centroid baseline.
-
-Full-modality scaled continuous MAE was {float(full['continuous_mae_scaled_mean']):.3f} +/- {float(full['continuous_mae_scaled_std']):.3f}; PXRD-only scaled continuous MAE was {float(pxrd['continuous_mae_scaled_mean']):.3f} +/- {float(pxrd['continuous_mae_scaled_std']):.3f}. The model shows protocol behavior consistent with improved synthetic benchmark inference while avoiding a trivial topology task.
-
-These outputs are proof-of-concept results, not an experimental evidence claim. Path 2 remains a proxy-token stress-test pathway. Reference latents are known by construction in Path 1. This package supports manuscript integration only as synthetic benchmark evidence.
-
-Topology accuracy above random baseline: {'yes' if above_random else 'no'}. Full modality improves at least one key metric: {'yes' if full_modality_improves else 'no'}.
-""",
-        "docs/data_availability_draft_v32.md": """# Data availability draft for v32
-
-All v32 outputs are generated locally by `python scripts/run_all.py --quick` or `python scripts/run_all.py --full`. Generated Path 1 data, split manifests, tables, metrics, and posterior samples are included in this package.
-
-Path 2 remains a proxy-token stress-test pathway and is represented by a manifest template.
-""",
-        "docs/code_availability_draft_v32.md": """# Code availability draft for v32
-
-The v32 reproducibility entry point is `python scripts/run_all.py --quick`. The larger repeated-seed mode is `python scripts/run_all.py --full`.
-
-The main path uses only the Python standard library to reduce environment friction.
-""",
-        "docs/limitations_v32.md": """# Limitations for v32
-
-The v32 package is a synthetic/proxy benchmark. It does not include new measurements or external laboratory evidence.
-
-The calibrated ensemble provides posterior-like uncertainty, not a full physical generative posterior. The baseline comparisons are internal synthetic protocol references. Manuscript use should be limited to synthetic benchmark evidence.
-""",
-        "docs/v32_to_v33_next_steps.md": """# v32 to v33 next steps
-
-Recommended v33 work:
-
-1. Add a second independent uncertainty model for comparison.
-2. Add a held-out topology-family stress test with clearer train/test separation.
-3. Add posterior predictive token regeneration from posterior samples.
-4. Add automated image quality checks for figure readability.
-5. Expand Path 2 only as a proxy-token stress-test manifest.
-""",
-        "docs/v32_manuscript_readiness_report.md": f"""# v32 manuscript readiness report
-
-This package is closer to manuscript integration than v31 because it includes baselines, runtime modes, calibrated uncertainty summaries, modality-gain reporting, and clearer synthetic shift interpretation.
-
-It should still be presented only as synthetic benchmark evidence. Manuscript integration is reasonable for methods/results scaffolding, but external evidence claims are not supported.
-
-Quick mode passed in this run. Full mode status: {full_status}.
-""",
+def write_public_runtime_metadata(mode: str, cfg: dict, runtime_sec: float, status: str) -> None:
+    import platform
+    metadata = {
+        "software_version": "1.0.2-alpha",
+        "profile": mode,
+        "command": "python scripts/run_all.py --" + ("smoke-test" if mode == "smoke_test" else mode),
+        "seeds": cfg["seeds"],
+        "n_seeds": len(cfg["seeds"]),
+        "n_samples": cfg["n_samples"],
+        "n_shift": cfg["n_shift"],
+        "manuscript_eligible": mode == "full",
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "matplotlib_version": "not used by canonical runtime",
+        "elapsed_seconds": round(runtime_sec, 3),
+        "status": status,
     }
-    report = f"""# Codex run report for v32
-
-Version: v32
-Package folder: {ROOT}
-Most recent command mode: {mode}
-Runtime seconds: {runtime_sec:.1f}
-
-Changed from v31:
-- Added quick/full runtime modes.
-- Added random-prior and nearest-centroid baselines.
-- Replaced the v31 KNN posterior surrogate with a calibrated Gaussian-plus-ridge ensemble.
-- Added modality-gain, calibration-error, baseline-comparison, and PCM/OOD hardening tables.
-- Regenerated publication-adjacent synthetic benchmark figures.
-
-Key metrics:
-- full topology accuracy: {full['topology_acc_mean']} +/- {full['topology_acc_std']}
-- random baseline topology accuracy: {random_base['topology_acc_mean']} +/- {random_base['topology_acc_std']}
-- full scaled continuous MAE: {full['continuous_mae_scaled_mean']} +/- {full['continuous_mae_scaled_std']}
-- PXRD scaled continuous MAE: {pxrd['continuous_mae_scaled_mean']} +/- {pxrd['continuous_mae_scaled_std']}
-
-Topology accuracy above random baseline: {'yes' if above_random else 'no'}
-Full modality improves at least one key metric: {'yes' if full_modality_improves else 'no'}
-Repeated seeds included: yes
-
-Generated figures:
-{chr(10).join('- ' + item for item in files['figures'])}
-
-Generated tables:
-{chr(10).join('- ' + item for item in files['tables'])}
-
-Generated docs:
-{chr(10).join('- ' + item for item in files['docs'])}
-"""
-    docs["docs/codex_run_report_v32.md"] = report
-    for rel, text in docs.items():
-        (ROOT / rel).write_text(text, encoding="utf-8")
-    clean_docs()
-
-
-def clean_docs() -> None:
-    replacements = {
-        "ground-" + "truth validation": "reference latents by construction",
-        "real experimental " + "proof": "external evidence claim",
-        "real experimental " + "validation": "experimental evidence claim",
-        "physical " + "validation": "external evidence claim",
-        "wet-lab " + "validation": "experimental evidence claim",
-        "out" + "perform": "compare with",
-        "state-of-" + "the-art": "strong",
-        "benchmarked " + "against real data": "evaluated as a synthetic benchmark",
-        "benchmark " + "against real data": "evaluate as a synthetic benchmark",
-    }
-    for path in (ROOT / "docs").glob("*.md"):
-        text = path.read_text(encoding="utf-8")
-        for old, new in replacements.items():
-            text = text.replace(old, new).replace(old.title(), new)
-        path.write_text(text, encoding="utf-8")
-
-
-def write_static_files() -> None:
-    # Release builds keep curated repository metadata stable while regenerating
-    # figures, tables, metrics and benchmark documentation.
-    return
+    (ROOT / "runtime_metadata").mkdir(parents=True, exist_ok=True)
+    (ROOT / "runtime_metadata" / "run_summary.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
 
 def generated_file_lists() -> dict:
     return {
-        "figures": [
-            "figures/Figure_2_path1_pipeline.png",
-            "figures/Figure_3_posterior_examples.png",
-            "figures/Figure_4_calibration.png",
-            "figures/Figure_5_modality_ablation.png",
-            "figures/Figure_6_pcm_ood.png",
-            "figures/Figure_4_calibration_error_width.png",
-            "figures/Figure_5_modality_gain.png",
-            "figures/Figure_6_pcm_sigma_sweep.png",
-            "figures/Figure_7_baseline_comparison.png",
-        ],
         "tables": [
             "tables/Table_1_dataset_summary.csv",
             "tables/Table_2_metrics_summary.csv",
@@ -1637,75 +1666,21 @@ def generated_file_lists() -> dict:
             "tables/Table_12_calibration_error_summary.csv",
             "tables/Table_13_ood_pcm_hardening_summary.csv",
         ],
-        "docs": [
-            "docs/methods_insert_for_v32.md",
-            "docs/figure_captions_for_v32.md",
-            "docs/results_summary_for_v32.md",
-            "docs/data_availability_draft_v32.md",
-            "docs/code_availability_draft_v32.md",
-            "docs/limitations_v32.md",
-            "docs/codex_run_report_v32.md",
-            "docs/v32_to_v33_next_steps.md",
-            "docs/v32_model_description.md",
-            "docs/v32_baseline_description.md",
-            "docs/v32_modality_interpretation.md",
-            "docs/v32_pcm_ood_interpretation.md",
-            "docs/v32_manuscript_readiness_report.md",
-            "docs/v32_runtime_modes.md",
-        ],
     }
 
 
 def validate_outputs() -> tuple[list[str], list[dict]]:
     files = generated_file_lists()
-    required = files["figures"] + files["tables"] + files["docs"] + [
+    required = files["tables"] + [
         "results/metrics/baseline_comparison.csv",
         "results/metrics/modality_gain_summary.csv",
         "results/metrics/calibration_error_summary.csv",
         "results/metrics/ood_pcm_hardening_summary.csv",
-        "results/posterior_samples/posterior_samples_example_v32.csv",
+        "results/posterior_samples/posterior_samples_example.csv",
     ]
     missing = [rel for rel in required if not (ROOT / rel).exists()]
-    terms = [
-        "ground-" + "truth validation",
-        "real experimental " + "proof",
-        "real experimental " + "validation",
-        "physical " + "validation",
-        "wet-lab " + "validation",
-        "state-of-" + "the-art",
-        "out" + "perform",
-    ]
     hits = []
-    for path in (ROOT / "docs").glob("*.md"):
-        text = path.read_text(encoding="utf-8").lower()
-        for term in terms:
-            if term in text:
-                hits.append({"file": str(path), "term": term})
     return missing, hits
-
-
-def write_run_log(mode: str, runtime_sec: float, tables: dict, missing: list[str], risky_hits: list[dict], full_status: str) -> None:
-    report = (ROOT / "docs/codex_run_report_v32.md").read_text(encoding="utf-8") if (ROOT / "docs/codex_run_report_v32.md").exists() else ""
-    lines = [
-        "AI-RRT v32 run log",
-        f"Root: {ROOT}",
-        f"Mode: {mode}",
-        f"Runtime seconds: {runtime_sec:.1f}",
-        f"Full validation status: {full_status}",
-        "Command: python scripts/run_all.py --" + mode,
-        "Status: PASS" if not missing and not risky_hits else "Status: FAIL",
-        "",
-        report,
-        "",
-        "Missing required outputs:",
-    ]
-    lines.extend([f"- {m}" for m in missing] if missing else ["- none"])
-    lines.append("")
-    lines.append("Risky wording hits in docs:")
-    lines.extend([f"- {h['file']}: {h['term']}" for h in risky_hits] if risky_hits else ["- none"])
-    text = "\n".join(lines) + "\n"
-    (ROOT / "run_all_v32_log.txt").write_text(text, encoding="utf-8")
-    (ROOT / "results/logs/run_all_v32_log.txt").write_text(text, encoding="utf-8")
 
 
 def run(mode: str, full_status: str | None = None) -> None:
@@ -1720,33 +1695,45 @@ def run(mode: str, full_status: str | None = None) -> None:
     ensure_dirs()
     cleanup_old_version_artifacts()
     write_runtime_configs()
-    write_static_files()
-    copy_manuscript_reference()
-    cfg = QUICK_CONFIG if mode == "quick" else FULL_CONFIG
+    if mode not in {"smoke_test", "full"}:
+        raise ValueError(f"Unsupported execution profile: {mode}")
+    cfg = QUICK_CONFIG if mode == "smoke_test" else FULL_CONFIG
     representative, tables = build_all_outputs(json.loads(json.dumps(cfg)))
     write_figures(representative, tables, mode)
     runtime_sec = time.time() - t0
-    write_project_docs(tables, mode, runtime_sec, full_status=full_status)
     missing, risky_hits = validate_outputs()
-    write_run_log(mode, runtime_sec, tables, missing, risky_hits, full_status)
     if missing:
         raise RuntimeError("Missing required outputs: " + ", ".join(missing))
-    if risky_hits:
-        raise RuntimeError("Risky wording remained in docs")
     if mode == "full":
         (ROOT / "results/logs/full_mode_passed.txt").write_text("python scripts/run_all.py --full passed\n", encoding="utf-8")
-    print(f"[OK] AI-RRT v32 {mode} benchmark package completed")
+    if mode == "smoke_test":
+        (ROOT / "NON_MANUSCRIPT_SMOKE_TEST_OUTPUT.txt").write_text("NON_MANUSCRIPT_SMOKE_TEST_OUTPUT\nSmoke-test artifacts are execution verification only and must not enter manuscript source data or figures.\n", encoding="utf-8")
+    write_public_runtime_metadata(mode, cfg, runtime_sec, "PASS")
+    print(f"[OK] AI-RRT synthetic benchmark v1.0.2-alpha {mode} package completed")
     print(f"[OK] Wrote outputs under {ROOT}")
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the AI-RRT v32 synthetic benchmark package.")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--quick", action="store_true", help="Run the fast reproducible v32 benchmark.")
-    group.add_argument("--full", action="store_true", help="Run the larger repeated-seed v32 benchmark.")
+    parser = argparse.ArgumentParser(description="Run the AI-RRT synthetic benchmark v1.0.2-alpha package.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--smoke-test", action="store_true", help="Run the non-manuscript execution-verification profile.")
+    group.add_argument("--quick", action="store_true", help="Deprecated alias for --smoke-test.")
+    group.add_argument("--full", action="store_true", help="Run the canonical ten-seed manuscript benchmark.")
+    parser.add_argument("--output-root", type=Path, default=None, help="Explicit isolated output root.")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
-    run("full" if args.full else "quick")
+    if args.output_root is not None:
+        ROOT = args.output_root.resolve()
+    elif args.smoke_test or args.quick:
+        ROOT = PACKAGE_ROOT / "outputs" / "smoke_test"
+    else:
+        ROOT = PACKAGE_ROOT / "outputs" / "full"
+    if args.quick:
+        print("[DEPRECATION] --quick is deprecated; executing the smoke-test profile.")
+    run("full" if args.full else "smoke_test")
+
+
+

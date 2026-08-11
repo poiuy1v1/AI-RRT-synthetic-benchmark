@@ -1,7 +1,0 @@
-summary_type,regime,sigma,mean_value,std_value,metric
-pcm,standard_test,0.25,0.161779,0.0238956,pcm_mean
-pcm,standard_test,0.5,0.600282,0.0506164,pcm_mean
-pcm,standard_test,1.0,2.09023,0.303504,pcm_mean
-pcm,standard_test,2.0,4.88163,0.922615,pcm_mean
-ood,noise_shift,,0.954386,0.00673435,ood_auc_vs_standard
-ood,topology_overlap,,0.693108,0.0487354,ood_auc_vs_standard

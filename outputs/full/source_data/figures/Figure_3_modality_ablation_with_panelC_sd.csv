@@ -1,0 +1,4 @@
+modality_set,topology_acc_mean,topology_acc_std,continuous_mae_scaled_mean,continuous_mae_scaled_std,mean_interval_width_90_mean,mean_interval_width_90_std,aggregation_rule,source_seed_level_file
+pxrd,0.555435,0.0363946,0.738979,0.0332683,131.394,11.5078978,sample standard deviation across packaged seed-level mean_interval_width_90 values; means retained from Table_11_modality_gain_summary.csv,results/metrics/seedwise_metrics.csv
+pxrd_shg,0.569565,0.0458874,0.739711,0.0322912,126.914,13.6906968,sample standard deviation across packaged seed-level mean_interval_width_90 values; means retained from Table_11_modality_gain_summary.csv,results/metrics/seedwise_metrics.csv
+pxrd_shg_iso,0.565217,0.0534957,0.682944,0.034979,63.0768,5.7226510,sample standard deviation across packaged seed-level mean_interval_width_90 values; means retained from Table_11_modality_gain_summary.csv,results/metrics/seedwise_metrics.csv

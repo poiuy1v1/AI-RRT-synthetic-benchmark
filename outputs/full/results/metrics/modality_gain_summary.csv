@@ -1,0 +1,4 @@
+model_name,modality_set,topology_acc_mean,topology_acc_std,continuous_mae_scaled_mean,continuous_mae_scaled_std,mean_interval_width_90_mean,posterior_entropy_mean,pcm_sigma_1_mean,delta_acc_vs_pxrd,delta_mae_vs_pxrd,delta_width_vs_pxrd,interpretation
+v32_calibrated_ensemble,pxrd,0.555435,0.0363946,0.738979,0.0332683,131.394,1.25685,0.602659,0.0,0.0,0.0,
+v32_calibrated_ensemble,pxrd_shg,0.569565,0.0458874,0.739711,0.0322912,126.914,1.26553,0.697531,0.01413,0.000732,-4.48,
+v32_calibrated_ensemble,pxrd_shg_iso,0.565217,0.0534957,0.682944,0.034979,63.0768,1.28709,1.22058,0.009782,-0.056035,-68.3172,full modality mainly tightens continuous latent inference

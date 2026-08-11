@@ -1,2 +1,0 @@
-dataset,version,mode,n_seeds,seeds,n_standard_per_seed,n_shift_per_seed,n_topologies,modalities,runtime_mode_note
-Path 1 synthetic proxy tokens,v32,quick,2,0;1,260,70,4,PXRD; SHG; isotherm,--quick regenerates all required outputs; --full runs the larger repeated-seed benchmark

@@ -1,8 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "airrt-minimal-results"
-version = "0.1.0"
-description = "Minimal reproducible AI-RRT synthetic benchmark package"
-requires-python = ">=3.10"
+name = "ai-rrt-synthetic-benchmark"
+version = "1.0.2a0"
+description = "Synthetic Path 1 benchmark with a predictive Gaussian/ridge ensemble and targetwise continuous variance calibration; topology probabilities are not calibrated."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+authors = [
+  {name = "Jinnan Wei"},
+  {name = "Andrew E. H. Wheatley"},
+]
+license-files = ["LICENSE"]
+dependencies = ["matplotlib==3.11.0"]
+
+[project.urls]
+Repository = "https://github.com/poiuy1v1/AI-RRT-synthetic-benchmark"
 
 [tool.setuptools]
-package-dir = {"" = "src"}
+packages = []
+py-modules = []
+
+[tool.ai_rrt]
+release_intent = "script-collection and source release; no installable Python package is provided"
+human_release_version = "v1.0.2-alpha"
