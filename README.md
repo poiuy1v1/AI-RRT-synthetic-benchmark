@@ -1,6 +1,6 @@
 # AI-RRT synthetic benchmark
 
-This repository is a pre-publication software candidate for the synthetic Path 1 benchmark, public software version `v1.0.2-alpha`. It provides deterministic proxy-token generation, topology probabilities, targetwise-calibrated continuous predictive marginals, seedwise evidence, source data, tables, and manuscript-facing figures. Topology probabilities are not calibrated.
+This repository contains the reproducible software and frozen synthetic benchmark package associated with software version `v1.0.2-alpha`. It provides deterministic proxy-token generation, topology probabilities, targetwise-calibrated continuous predictive marginals, seedwise evidence, source data, tables, and manuscript-facing figures. Topology probabilities are not calibrated.
 
 The reference latents are known by construction because the benchmark generates them synthetically. The package does not claim external measurement validation, laboratory validation, or performance on an external dataset.
 
@@ -37,4 +37,8 @@ Figure 4 first computes the mean coverage across the six continuous targets with
 
 ## Status, licence, and citation
 
-This is an unpublished pre-publication release candidate for public software version `v1.0.2-alpha`. The sole active public status record is `STATUS.txt`. The candidate is `NOT_FOR_CITATION`, has no DOI, and does not claim a published GitHub Release, Zenodo record, or package publication. The MIT licence is in `LICENSE`. Citation guidance is provided in `CITATION.cff`; cite the software together with the associated manuscript only after public release.
+This repository contains the reproducible software and frozen synthetic benchmark package associated with software version `v1.0.2-alpha`.
+
+The canonical scientific result mode is `full`; `smoke-test` is provided only for execution validation and is not a manuscript-result mode.
+
+The sole active public package-state record is `STATUS.txt`. The MIT licence is in `LICENSE`. Software citation metadata are provided in `CITATION.cff`. Archival metadata and a version-specific DOI, when available through the configured GitHub-to-Zenodo workflow, should be taken from the corresponding archived release record.

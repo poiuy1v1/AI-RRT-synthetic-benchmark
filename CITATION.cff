@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: Please cite the software and associated manuscript after a public release is authorized.
+message: If you use this software, please cite the corresponding archived release record and the associated research article where appropriate.
 type: software
 title: AI-RRT synthetic benchmark
 version: v1.0.2-alpha
