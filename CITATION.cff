@@ -1,13 +1,15 @@
-﻿cff-version: 1.2.0
-title: AI-RRT synthetic benchmark release
-message: Please cite this software and the associated manuscript.
+cff-version: 1.2.0
+message: If you use this software, please cite the corresponding archived release record and the associated research article where appropriate.
 type: software
-version: 1.0.0-alpha
-date-released: 2026-05-10
-doi: TODO_ZENODO_DOI
+title: AI-RRT synthetic benchmark
+version: v1.0.2-alpha
 authors:
-  - family-names: TODO_FINAL_AUTHOR_LIST
-    given-names: TODO
-repository-code: TODO_GITHUB_URL
-abstract: Synthetic Path 1 benchmark release for AI-RRT, with reference latents known by construction and proxy-token stress-test boundaries.
+  - family-names: Wei
+    given-names: Jinnan
+    orcid: https://orcid.org/0009-0006-5356-0441
+  - family-names: Wheatley
+    given-names: Andrew E. H.
+    orcid: https://orcid.org/0000-0002-2624-6063
+repository-code: https://github.com/poiuy1v1/AI-RRT-synthetic-benchmark
 license: MIT
+abstract: Synthetic Path 1 benchmark software in which reference latents are known by construction and proxy-token observations are generated under controlled synthetic perturbations. The package reports topology probabilities, targetwise-calibrated continuous predictive marginals, modality comparisons, and generator-specific prescribed-shift separability; topology probabilities are not calibrated, and no external measurement validation is claimed.

@@ -1,0 +1,2 @@
+dataset,version,mode,n_seeds,seeds,n_standard_per_seed,n_shift_per_seed,n_topologies,modalities,runtime_mode_note
+Path 1 synthetic proxy tokens,v1.0.2-alpha,full,10,0;1;2;3;4;5;6;7;8;9,460,120,4,PXRD; SHG; isotherm,--smoke-test is execution verification only; --full is the sole manuscript benchmark

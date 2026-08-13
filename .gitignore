@@ -1,8 +1,8 @@
 __pycache__/
-*.pyc
-.ipynb_checkpoints/
-.env
+*.py[cod]
+.pytest_cache/
 .venv/
-.DS_Store
-results/posterior_samples/*.npy
-results/logs/*.log
+venv/
+build/
+dist/
+*.egg-info/

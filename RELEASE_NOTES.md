@@ -1,34 +1,11 @@
-﻿# Release notes
+# v1.0.2-alpha
 
-Version: 1.0.0-alpha
-Date: 2026-05-10
+This release package corresponds to software version `v1.0.2-alpha` and preserves the audited synthetic benchmark outputs, public documentation and provenance records associated with this version.
 
-## v37 cleanup purpose
+This package contains the canonical script-based Gaussian/ridge ensemble pipeline, frozen full-profile source data and metrics, manuscript-facing figures, provenance, static reproducibility documentation, and package metadata for software version `v1.0.2-alpha`.
 
-This release repository was refreshed during v37 release-final cleanup before GitHub/Zenodo upload. The cleanup is mechanical: it does not change benchmark conclusions or manuscript claims.
+The smoke-test is execution verification only. The full profile uses seeds 0-9 and is the sole manuscript-eligible computational profile. Reference latents are synthetic and known by construction; no external measurement validation is claimed.
 
-## Included benchmark outputs
+Provenance consistency is closed against the packaged final figure directory: Figures 1, 3 and 5 are approved label-only outputs, Figures 2 and 4 remain byte-identical to the frozen scientific baseline, and the final manifest records complete SHA-256 values for all PNG/PDF/SVG assets.
 
-- Synthetic Path 1 data and split manifests.
-- Baseline comparison, modality-ablation, calibration, PCM, and synthetic OOD summaries.
-- Posterior-like sample examples.
-- Figures, tables, and source-data exports.
-
-## Reproduction commands
-
-```bash
-python scripts/run_all.py --quick
-python scripts/run_all.py --full
-```
-
-## Known limitations
-
-This is a synthetic/proxy benchmark release. Reference latents are known by construction in Path 1. Path 2 remains a proxy-token stress-test pathway. No external measurement evidence is claimed.
-
-## Human actions still required
-
-- GitHub URL
-- Zenodo DOI
-- final author list
-- final reference verification
-- final repository upload
+Archival and citation metadata are managed through the configured GitHub-to-Zenodo release workflow; no DOI is hard-coded into the frozen release tree.

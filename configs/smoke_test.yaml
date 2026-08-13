@@ -1,0 +1,28 @@
+mode: smoke_test
+seeds: [0, 1]
+n_samples: 260
+n_shift: 70
+test_fraction: 0.22
+calibration_fraction: 0.16
+noise:
+  pxrd_peak_shift: 0.075
+  pxrd_intensity: 0.105
+  shg: 0.145
+  isotherm: 0.085
+  background_drift: 0.055
+  peak_drop_probability: 0.115
+difficulty:
+  topology_microshift_scale: 0.095
+  ambiguity_mix_probability: 0.18
+  noise_shift_multiplier: 1.9
+  overlap_shift_multiplier: 1.25
+model:
+  ensemble_members: 7
+  member_fraction: 0.86
+  feature_fraction: 0.86
+  ridge_alpha: 0.65
+  posterior_samples: 48
+pcm:
+  n_cases: 22
+  n_perturbations: 3
+  sigma_grid: [0.25, 0.5, 1.0, 2.0]

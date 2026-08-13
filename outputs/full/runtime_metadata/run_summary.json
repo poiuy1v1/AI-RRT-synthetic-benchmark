@@ -1,0 +1,26 @@
+{
+  "software_version": "1.0.2-alpha",
+  "profile": "full",
+  "command": "python scripts/run_all.py --full",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "n_seeds": 10,
+  "n_samples": 460,
+  "n_shift": 120,
+  "manuscript_eligible": true,
+  "python_version": "3.12.13",
+  "platform": "Windows-11-10.0.26100-SP0",
+  "matplotlib_version": "not used by canonical runtime",
+  "elapsed_seconds": 24.822,
+  "status": "PASS"
+}

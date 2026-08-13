@@ -1,64 +1,44 @@
-﻿AI-RRT synthetic benchmark release
+# AI-RRT synthetic benchmark
 
-This package reproduces the synthetic Path 1 benchmark supporting the AI-RRT manuscript. It contains benchmark code, fixed-seed synthetic data products, figures, tables, posterior-sample examples, source-data exports and reviewer-facing reproducibility documentation.
+This repository contains the reproducible software and frozen synthetic benchmark package associated with software version `v1.0.2-alpha`. It provides deterministic proxy-token generation, topology probabilities, targetwise-calibrated continuous predictive marginals, seedwise evidence, source data, tables, and manuscript-facing figures. Topology probabilities are not calibrated.
 
-Scientific boundary
+The reference latents are known by construction because the benchmark generates them synthetically. The package does not claim external measurement validation, laboratory validation, or performance on an external dataset.
 
-- Synthetic Path 1 benchmark only.
-- Reference latents are known by construction.
-- Path 2 remains a proxy-token stress-test pathway.
-- No external measurement evidence is claimed.
+## Canonical implementation
 
-Installation
+The canonical implementation is the script-based predictive Gaussian/ridge ensemble in `scripts/run_all.py`. The ensemble defines an independence-factorized predictive distribution with topology probabilities and targetwise continuous predictive marginals whose variances are calibrated on held-out cases; it is not a joint Bayesian posterior. The smoke-test entry point is `scripts/run_all.py --smoke-test`; the full benchmark entry point is `scripts/run_all.py --full`. Manuscript-figure export requires an explicit figure allowlist, and the provenance manifest can be refreshed independently from the final files on disk.
 
-Conda option:
+## Installation and commands
 
-```bash
-conda env create -f environment.yml
-conda activate airrt
+Use Python 3.12 on the tested Windows x86_64 environment, then install the direct runtime dependency:
+
+```text
+python -m pip install -r requirements.txt
 ```
 
-Pip option:
+Exact commands:
 
-```bash
-python -m venv .venv
-# Activate the environment using the command appropriate for your shell.
-pip install -r requirements.txt
-```
-
-Reproduction commands
-
-```bash
-python scripts/run_all.py --quick
+```text
+python scripts/run_all.py --smoke-test
 python scripts/run_all.py --full
+python scripts/07_export_manuscript_figures.py --source full --figures 1,3,5
+python scripts/07_export_manuscript_figures.py --source full --manifest-only
 ```
 
-Expected outputs
+The smoke-test is execution verification only and is not manuscript evidence. The full benchmark uses seeds 0-9, 460 samples per seed, and 120 samples per shifted regime per seed.
 
-- `figures/`: regenerated benchmark figures.
-- `tables/`: regenerated CSV summary tables.
-- `results/metrics/`: metric summaries and seed-wise outputs.
-- `results/posterior_samples/`: posterior-like sample examples.
+The packaged figure set retains Figures 2 and 4 byte-identically from the frozen scientific baseline. Figures 1, 3 and 5 are the approved label-only outputs. The `--manifest-only` mode hashes the final PNG/PDF/SVG files without regenerating a figure or rewriting scientific source data.
 
-Typical runtime
+## Outputs and aggregation
 
-The v32 quick-mode log reports approximately 2 seconds on the development machine. Full mode was also tested in the source package and completed quickly on the development machine. Runtime should be recorded on the final release machine before submission.
+Full outputs are written under `outputs/full/`. Machine-readable source data are under `outputs/full/source_data/`; metrics are under `outputs/full/results/metrics/`; tables are under `outputs/full/tables/`; manuscript-facing figures are under `outputs/full/submission/manuscript_figures/`.
 
-Folder structure
+Figure 4 first computes the mean coverage across the six continuous targets within each seed. It then reports the mean and sample standard deviation with `ddof=1` across the ten seed-level means for each nominal coverage level.
 
-- `scripts/` contains the reproducibility entry point.
-- `src/` contains package modules retained from the benchmark codebase.
-- `configs/` contains quick/full configuration files.
-- `data/` contains synthetic Path 1 data tables and split manifests.
-- `results/` contains metrics, logs and posterior-sample examples.
-- `figures/` and `tables/` contain manuscript-facing benchmark outputs.
-- `source_data/` contains figure and table source-data copies for review.
-- `docs/` contains reproducibility, data dictionary, scope and reviewer guidance.
+## Status, licence, and citation
 
-Citation
+This repository contains the reproducible software and frozen synthetic benchmark package associated with software version `v1.0.2-alpha`.
 
-Please cite the associated AI-RRT manuscript and cite the archived release DOI once available. The placeholder DOI in `CITATION.cff` must be replaced after Zenodo archival.
+The canonical scientific result mode is `full`; `smoke-test` is provided only for execution validation and is not a manuscript-result mode.
 
-License
-
-This release is distributed under the MIT License unless the final authors choose a different license before public release.
+The sole active public package-state record is `STATUS.txt`. The MIT licence is in `LICENSE`. Software citation metadata are provided in `CITATION.cff`. Archival metadata and a version-specific DOI, when available through the configured GitHub-to-Zenodo workflow, should be taken from the corresponding archived release record.

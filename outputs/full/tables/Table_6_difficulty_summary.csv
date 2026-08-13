@@ -1,0 +1,6 @@
+difficulty_mechanism,design_note,intended_effect
+moderate overlapping topology regimes,retains a non-trivial topology signal without a trivial task,accuracy above the class-prior baseline
+missing weak peaks,weak-peak dropout remains part of the proxy-token stress test,diagnostic cues may be absent
+peak drift and token noise,drift and noise remain bounded and meaningful,proxy-token perturbations remain meaningful
+noisy SHG,SHG activity remains probabilistic rather than deterministic,SHG helps topology without defining it
+isotherm-continuous coupling,isotherm tokens emphasize pore and surface descriptors,full modality improves continuous latent inference
